@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: energy-telemetry-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-telemetry}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-telemetry}
+      POSTGRES_DB: ${POSTGRES_DB:-energy_telemetry}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/ddl/001_schema_postgres.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/analytics/001_analytical_views.sql:/docker-entrypoint-initdb.d/02_views.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-telemetry} -d ${POSTGRES_DB:-energy_telemetry}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  etl:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: energy-telemetry-etl
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ETL_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-telemetry}:${POSTGRES_PASSWORD:-telemetry}@postgres:5432/${POSTGRES_DB:-energy_telemetry}
+      ETL_LOG_LEVEL: ${ETL_LOG_LEVEL:-INFO}
+      ETL_LOG_FORMAT: ${ETL_LOG_FORMAT:-json}
+      ETL_DATA_DIR: /app/data
+      ETL_DEFAULT_SEED: ${ETL_DEFAULT_SEED:-42}
+    volumes:
+      - ./data:/app/data
+    profiles: ["run"]
+
+volumes:
+  pgdata:

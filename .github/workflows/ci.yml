@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint (ruff) & Test (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run ruff lint
+        run: ruff check src tests
+
+      - name: Run ruff format check
+        run: ruff format --check src tests
+
+      - name: Run mypy type check
+        run: mypy src
+
+      - name: Run unit and integration tests
+        run: pytest --cov=energy_telemetry --cov-report=term-missing
+
+  postgres-integration:
+    name: PostgreSQL 16 End-to-End Smoke Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: telemetry
+          POSTGRES_PASSWORD: telemetry
+          POSTGRES_DB: energy_telemetry
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+
+      - name: Run ETL end-to-end against PostgreSQL 16
+        env:
+          ETL_DATABASE_URL: postgresql+psycopg://telemetry:telemetry@localhost:5432/energy_telemetry
+          ETL_LOG_FORMAT: json
+        run: |
+          energy-etl init-db
+          energy-etl generate --days 3 --seed 42 --output data/ci_sample.csv
+          energy-etl run --input data/ci_sample.csv
+          energy-etl run --input data/ci_sample.csv
+          energy-etl report --json
